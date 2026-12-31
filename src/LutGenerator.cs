@@ -22,7 +22,7 @@ namespace SystemTrayApp
     {
         public const int Entries = 1024;
 
-        /// <summary>The parameters the bundled scripts\lut.cal was generated with.</summary>
+        /// <summary>The parameters the bundled Resources\lut.cal was generated with.</summary>
         public const double BundledWhiteLevel = 300;
         public const double BundledBlackLevel = 0;
         public const double BundledGamma = 2.2;

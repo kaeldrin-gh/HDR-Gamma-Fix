@@ -109,7 +109,7 @@ namespace SystemTrayApp
 
         // --- Gamma curve (LUT) ---
         // Automatic: generate each monitor's LUT from its current SDR content brightness, like
-        // dylanraga's web generator. Otherwise scripts\lut.cal is loaded as-is.
+        // dylanraga's web generator. Otherwise Resources\lut.cal is loaded as-is.
         private bool _autoLut = true;
         private bool _useMhc2; // Apply via Windows 11 MHC2 HDR color profile instead of GDI gamma ramp
         private double _lutGamma = LutGenerator.BundledGamma;
@@ -969,7 +969,7 @@ namespace SystemTrayApp
             {
                 using RegistryKey? key = Registry.CurrentUser.OpenSubKey(RegistryKeyPath, false);
 
-                // No saved choice: generate automatically, unless scripts\lut.cal was hand-edited -
+                // No saved choice: generate automatically, unless lut.cal was hand-edited -
                 // then keep using it, so upgrading doesn't silently discard someone's tuning.
                 _autoLut = (key?.GetValue("LutMode") as string) switch
                 {
@@ -1086,34 +1086,47 @@ namespace SystemTrayApp
 
         private static string GetCustomLutPath()
         {
-            string scriptsPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "scripts", "lut.cal");
-            if (File.Exists(scriptsPath))
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            string resourcesPath = Path.Combine(baseDir, "Resources", "lut.cal");
+            string legacyScriptsPath = Path.Combine(baseDir, "scripts", "lut.cal");
+            string rootPath = Path.Combine(baseDir, "lut.cal");
+
+            // Preserve a hand-edited legacy scripts\lut.cal when upgrading over an older folder.
+            if (File.Exists(legacyScriptsPath) && !IsLutFileBundledDefault(legacyScriptsPath))
             {
-                return scriptsPath;
+                return legacyScriptsPath;
             }
-            string rootPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "lut.cal");
-            return File.Exists(rootPath) ? rootPath : scriptsPath;
+            if (File.Exists(resourcesPath))
+            {
+                return resourcesPath;
+            }
+            if (File.Exists(legacyScriptsPath))
+            {
+                return legacyScriptsPath;
+            }
+            return File.Exists(rootPath) ? rootPath : resourcesPath;
         }
 
-        /// <summary>True if scripts\lut.cal is missing or still the file shipped with the app.</summary>
-        private static bool IsCustomLutUnmodified()
+        private static bool IsLutFileBundledDefault(string path)
         {
             try
             {
-                string path = GetCustomLutPath();
                 return !File.Exists(path) || LutGenerator.CalDataEquivalent(File.ReadAllText(path),
                     LutGenerator.GenerateCal(LutGenerator.BundledWhiteLevel, LutGenerator.BundledBlackLevel,
                                              LutGenerator.BundledGamma, LutGenerator.BundledMethod));
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"Error checking lut.cal: {ex}");
+                Debug.WriteLine($"Error checking {path}: {ex}");
                 return true;
             }
         }
 
+        /// <summary>True if lut.cal is missing or still the file shipped with the app.</summary>
+        private static bool IsCustomLutUnmodified() => IsLutFileBundledDefault(GetCustomLutPath());
+
         /// <summary>
-        /// Reads scripts\lut.cal as raw text, notifying the user on failure when requested.
+        /// Reads lut.cal as raw text, notifying the user on failure when requested.
         /// </summary>
         private string? ReadCustomLutText(bool notifyOnError)
         {
@@ -1123,7 +1136,7 @@ namespace SystemTrayApp
                 if (notifyOnError)
                 {
                     QueueBalloonTip("Error",
-                        "Could not find lut.cal. Switch to Match SDR Brightness (Automatic) under Gamma Curve or restore scripts\\lut.cal.",
+                        "Could not find lut.cal. Switch to Match SDR Brightness (Automatic) under Gamma Curve or restore Resources\\lut.cal.",
                         ToolTipIcon.Error);
                 }
                 return null;

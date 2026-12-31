@@ -36,9 +36,9 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <None Include="scripts\lut.cal">
+    <Content Include="Resources\lut.cal">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </None>
+    </Content>
     <!-- Add your icon files -->
     <Content Include="Resources\DefaultIcon.ico">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

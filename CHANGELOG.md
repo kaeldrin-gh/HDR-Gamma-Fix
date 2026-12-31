@@ -36,7 +36,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Eliminated `dispwin.exe`:** monitor enumeration (`EnumDisplayDevices` + `EnumDisplaySettings`),
   gamma ramp updates (`SetDeviceGammaRamp`), and `.cal` parsing now run entirely in-process,
   removing the 5 MB Argyll CMS binary, `.bat` helper scripts, temp LUT files in `%LOCALAPPDATA%`,
-  and the AGPL-3.0 third-party dependency.
+  and the AGPL-3.0 third-party dependency. Moved the bundled `lut.cal` into `Resources/lut.cal`
+  (removing the `scripts/` folder while keeping backwards compatibility for customized
+  `scripts/lut.cal` files).
 - **Gamma Curve** monitor readouts now include each monitor's EDID code (e.g. `Monitor 1 [XMI27B2]`),
   active per-monitor overrides, and (in MHC2 mode) the cloned base HDR profile name and luminance
   range (or GDI fallback status).

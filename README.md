@@ -35,7 +35,7 @@ HDR Gamma Fix loads a correction curve (a 1D LUT) into the GPU that maps SDR con
 3. Run `HDRGammaFix.exe`; the fix is applied straight away
 4. Optionally, enable **Run at Startup** from the tray menu
 
-`HDRGammaFix.exe` is self-contained and applies curves directly in-process. `scripts/lut.cal` is only needed if you switch to **Use lut.cal File**, `Resources` holds fallback icons, and `HDRGammaFix.pdb` is only needed to diagnose crashes.
+`HDRGammaFix.exe` is self-contained and applies curves directly in-process. `Resources` holds fallback icons and `lut.cal` (only needed if you switch to **Use lut.cal File**), and `HDRGammaFix.pdb` is only needed to diagnose crashes.
 
 ## Usage
 
@@ -75,7 +75,7 @@ Under **Gamma Curve** you can:
 - set **Per-Monitor Overrides** to customize Gamma or Black Floor individually per display (e.g. an OLED alongside an IPS)
 - override the **GPU Method** (NVIDIA or AMD), which is normally detected from your graphics card
 - choose **Apply Method → MHC2 Color Profile (HDR, no MPO flicker)** to apply the curve through Windows' native MHC2 HDR pipeline instead of the GDI gamma ramp (preserves your existing Windows HDR Calibration profile's min/max luminance and color matrix, and restores it automatically on revert)
-- choose **Use lut.cal File** to load `scripts/lut.cal` instead, e.g. a curve you made with the web generator
+- choose **Use lut.cal File** to load `Resources/lut.cal` instead (existing customized `scripts/lut.cal` files are still recognized automatically when upgrading)
 
 The bundled `lut.cal` is the generator's output for 300 nits (slider 55), gamma 2.2 and the NVIDIA method. If you've edited `lut.cal`, the app keeps using it after upgrading.
 

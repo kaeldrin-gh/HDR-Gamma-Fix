@@ -72,7 +72,7 @@ namespace HDRGammaFix.Tests
         [Fact]
         public void BundledLutCal_MatchesGeneratedRampWithinOneLsb()
         {
-            string calPath = Path.Combine(AppContext.BaseDirectory, "scripts", "lut.cal");
+            string calPath = Path.Combine(AppContext.BaseDirectory, "Resources", "lut.cal");
             Assert.True(File.Exists(calPath), $"Missing bundled lut.cal at {calPath}");
 
             string calText = File.ReadAllText(calPath);
