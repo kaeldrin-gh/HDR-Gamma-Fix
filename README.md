@@ -21,7 +21,7 @@ HDR Gamma Fix loads a correction curve (a 1D LUT) into the GPU that maps SDR con
 - **Optional MHC2 Color Profile mode:** apply the curve as a native Windows 11 MHC2 HDR color profile (preserving your Windows HDR Calibration limits) to avoid NVIDIA/Chromium MPO flicker
 - **Pauses for HDR games (per-monitor):** list your HDR games and the fix steps aside on the monitor running the game while keeping secondary monitors corrected, then comes back when you switch away
 - **Multi-monitor:** apply to all monitors or pick one; the choice follows the physical monitor even when Windows renumbers displays
-- **Lightweight & self-contained:** monitor detection, LUT generation, and gamma ramp updates all run in-process via Windows APIs, with no external helper executables
+- **Lightweight & standalone:** monitor detection, LUT generation, and gamma ramp updates all run in-process via Windows APIs, with no external helper executables
 
 ## Requirements
 
@@ -35,7 +35,7 @@ HDR Gamma Fix loads a correction curve (a 1D LUT) into the GPU that maps SDR con
 3. Run `HDRGammaFix.exe`; the fix is applied straight away
 4. Optionally, enable **Run at Startup** from the tray menu
 
-`HDRGammaFix.exe` is self-contained and applies curves directly in-process. `Resources` holds fallback icons and `lut.cal` (only needed if you switch to **Use lut.cal File**), and `HDRGammaFix.pdb` is only needed to diagnose crashes.
+`HDRGammaFix.exe` has no external helper tools and applies curves directly in-process. `Resources` holds fallback icons and `lut.cal` (only needed if you switch to **Use lut.cal File**), and `HDRGammaFix.pdb` is only needed to diagnose crashes.
 
 ## Usage
 
@@ -87,7 +87,7 @@ Native HDR games and videos don't have the washed-out problem, but the correctio
 
 - **Shadows look crushed or too dark:** raise **Gamma Curve → Black Floor**, or switch to Gamma 2.2 if you chose 2.4.
 - **No visible change:** make sure HDR is on for that monitor (the icon shows paused if it isn't) and that the right monitor is selected under **Apply to Monitor**.
-- **AMD graphics:** check that **Gamma Curve → GPU Method** is AMD. The AMD method follows the generator but has had less testing than NVIDIA.
+- **AMD graphics:** in GDI mode, check that **Gamma Curve → GPU Method** is AMD (the AMD method follows the generator but has had less testing than NVIDIA). In **MHC2 Color Profile** mode, GPU Method isn't needed because Windows applies the curve in PQ space on all GPUs.
 - **Colors look wrong with HDR off:** keep **Only Apply When HDR Is On** checked; the curve is designed for HDR mode.
 - **One app's window flickers while the fix is on (NVIDIA):** this mostly affects Chromium/Electron apps such as Chrome, Discord or Claude. It's caused by the GDI gamma ramp itself interacting with the driver's multi-plane overlay (MPO) handling. In order of preference:
   1. Switch **Gamma Curve → Apply Method** to **MHC2 Color Profile (HDR, no MPO flicker)** (Windows 11 HDR).
@@ -101,7 +101,7 @@ Native HDR games and videos don't have the washed-out problem, but the correctio
 
 ## Settings and uninstalling
 
-Settings are stored in the registry under `HKEY_CURRENT_USER\SOFTWARE\HDRGammaFix`.
+Settings are stored in the registry under `HKEY_CURRENT_USER\SOFTWARE\HDRGammaFix`. When using **MHC2 Color Profile** mode, temporary `HDRGammaFix_*.icm` profiles are placed in `%SystemRoot%\System32\spool\drivers\color` and removed automatically (restoring your original HDR profile) when you choose **Revert to Default**.
 
 To uninstall, turn off **Run at Startup**, choose **Revert to Default** and exit, then delete the app folder. Optionally delete the registry key too.
 
