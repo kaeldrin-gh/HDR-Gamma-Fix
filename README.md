@@ -74,8 +74,13 @@ Under **Gamma Curve** you can:
 - raise the **Black Floor** if dark detail is crushed to black
 - set **Per-Monitor Overrides** to customize Gamma or Black Floor individually per display (e.g. an OLED alongside an IPS)
 - override the **GPU Method** (NVIDIA or AMD), which is normally detected from your graphics card
-- choose **Apply Method → MHC2 Color Profile (HDR, no MPO flicker)** to apply the curve through Windows' native MHC2 HDR pipeline instead of the GDI gamma ramp (preserves your existing Windows HDR Calibration profile's min/max luminance and color matrix, and restores it automatically on revert)
+- choose **Apply Method → MHC2 Color Profile (HDR, no MPO flicker)** to apply the curve through Windows' native MHC2 HDR pipeline instead of the GDI gamma ramp
 - choose **Use lut.cal File** to load `Resources/lut.cal` instead (existing customized `scripts/lut.cal` files are still recognized automatically when upgrading)
+
+**Which Apply Method to choose:**
+
+- **Gamma Ramp (GDI)** *(default)*: works on all Windows 10/11 setups, leaves Windows Color Management untouched, and switches almost instantaneously. Stick with this if you don't experience window flicker.
+- **MHC2 Color Profile** *(Windows 11 HDR)*: uses a 1024-entry native Windows HDR LUT instead of a 256-entry GDI ramp, eliminates NVIDIA/Chromium MPO flicker, and isn't reset by Windows Calibration Loader. Preserves your existing Windows HDR Calibration profile (luminance limits, primaries, and matrix) and restores it automatically on revert.
 
 The bundled `lut.cal` is the generator's output for 300 nits (slider 55), gamma 2.2 and the NVIDIA method. If you've edited `lut.cal`, the app keeps using it after upgrading.
 
