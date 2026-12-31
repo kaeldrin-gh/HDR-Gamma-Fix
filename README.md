@@ -3,7 +3,7 @@
 A small Windows tray app that fixes washed-out SDR content on HDR displays, with one click or hotkey.
 
 <div align="center">
-  <img src="ui.png" alt="HDR Gamma Fix tray menu" />
+  <img src="ui-v1.4.png" alt="HDR Gamma Fix tray menu" />
 </div>
 
 ## Why
