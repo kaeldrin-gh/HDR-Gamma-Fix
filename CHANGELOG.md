@@ -7,6 +7,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-31
+
+### Added
+- **MHC2 Color Profile mode** (**Gamma Curve → Apply Method → MHC2 Color Profile**): applies the
+  sRGB-to-gamma curve through Windows' native MHC2 HDR hardware pipeline (1024-entry `sf32` LUT)
+  instead of a GDI gamma ramp, avoiding NVIDIA/Chromium MPO window flicker. Existing Windows HDR
+  Calibration profiles (min/max luminance, primaries, color matrix, and 1D LUTs) are cloned and
+  automatically restored on revert or exit.
+- **Per-monitor Pause for Apps:** **Pause for Apps...** now detects which monitor hosts the
+  focused window (including when a window is moved between monitors) and pauses only that display,
+  leaving other monitors corrected.
+- **Per-monitor Gamma Curve overrides** (**Gamma Curve → Per-Monitor Overrides**): customize
+  **Gamma** (2.2 / 2.4) and **Black Floor** individually per monitor for mixed-panel setups.
+- **Expanded hotkey configuration:**
+  - Enable or disable global hotkeys altogether from **Configure Hotkeys...** (hiding shortcut
+    hints in the menu while disabled).
+  - Optional single **Toggle On/Off** hotkey and per-action unbinding (`None`).
+  - Inline validation inside the dialog for duplicate bindings and OS registration conflicts
+    without closing the dialog, plus a DPI-safe `TableLayoutPanel` layout.
+- **Remember State on Startup** tray menu option (off by default) to preserve the last On/Off
+  state across restarts instead of always turning the fix on.
+- Automated unit test project (`tests/HDRGammaFix.Tests`) covering LUT math, `.cal` resampling,
+  MHC2 ICC v4 profile generation/cloning (validated via Windows `mscms.dll`), hotkeys, and
+  per-monitor curve overrides.
+
+### Changed
+- **Eliminated `dispwin.exe`:** monitor enumeration (`EnumDisplayDevices` + `EnumDisplaySettings`),
+  gamma ramp updates (`SetDeviceGammaRamp`), and `.cal` parsing now run entirely in-process,
+  removing the 5 MB Argyll CMS binary, `.bat` helper scripts, temp LUT files in `%LOCALAPPDATA%`,
+  and the AGPL-3.0 third-party dependency.
+- **Gamma Curve** monitor readouts now include each monitor's EDID code (e.g. `Monitor 1 [XMI27B2]`),
+  active per-monitor overrides, and (in MHC2 mode) the cloned base HDR profile name and luminance
+  range (or GDI fallback status).
+
+### Fixed
+- Fixed an `Eetf` `0/0` (`NaN`) edge case at peak white when using the AMD LUT method with a
+  raised black floor.
+- Switching **Apply to Monitor** while the fix is active now immediately reverts monitors that are
+  no longer targeted and applies the newly targeted monitor(s).
+- Orphaned `HDRGammaFix_*.icm` profiles left over from an earlier run are cleaned up automatically
+  when applying in GDI mode or pausing for a foreground app at startup so curves never stack.
+
 ## [1.3.0] - 2026-09-29
 
 ### Added

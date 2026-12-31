@@ -8,15 +8,22 @@ using System.Windows.Forms;
 namespace SystemTrayApp
 {
     /// <summary>
-    /// Reports which program's window is in the foreground, by exe file name (e.g.
-    /// "Cyberpunk2077.exe"). Uses a WinEvent hook, so Windows notifies us on each switch instead of
-    /// us polling. Changes are debounced so an Alt+Tab flurry or a game's launcher handing over
+    /// Identifies the currently focused application and the display adapter hosting its window.
+    /// </summary>
+    internal readonly record struct ForegroundAppInfo(string? ExeName, string? AdapterName);
+
+    /// <summary>
+    /// Reports which program's window is in the foreground (by exe file name, e.g.
+    /// "Cyberpunk2077.exe") and which monitor hosts it (by GDI adapter name, e.g. "DISPLAY1").
+    /// Uses WinEvent hooks so Windows notifies us on focus changes and window moves instead of
+    /// polling. Changes are debounced so an Alt+Tab flurry or a game's launcher handing over
     /// to the game results in a single report. Must be created on the UI thread, whose message
     /// loop delivers the hook's callbacks.
     /// </summary>
     internal sealed class ForegroundAppWatcher : IDisposable
     {
         private const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
+        private const uint EVENT_SYSTEM_MOVESIZEEND = 0x000B;
         private const uint WINEVENT_OUTOFCONTEXT = 0x0000;
         private const uint WINEVENT_SKIPOWNPROCESS = 0x0002;
         private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
@@ -48,13 +55,14 @@ namespace SystemTrayApp
         private static extern bool CloseHandle(IntPtr handle);
 
         private readonly WinEventDelegate _callback; // Kept referenced so the GC can't collect it while hooked
-        private readonly IntPtr _hook;
+        private readonly IntPtr _foregroundHook;
+        private readonly IntPtr _moveSizeHook;
         private readonly System.Windows.Forms.Timer _debounceTimer;
-        private string? _lastReported;
+        private ForegroundAppInfo _lastReported;
         private bool _hasReported;
 
-        /// <summary>Raised on the UI thread with the new foreground exe name (null if unknown).</summary>
-        public event Action<string?>? ForegroundAppChanged;
+        /// <summary>Raised on the UI thread with the foreground exe name and monitor adapter name.</summary>
+        public event Action<ForegroundAppInfo>? ForegroundAppChanged;
 
         public ForegroundAppWatcher()
         {
@@ -62,8 +70,8 @@ namespace SystemTrayApp
             _debounceTimer.Tick += (s, e) =>
             {
                 _debounceTimer.Stop();
-                string? current = GetForegroundExeName();
-                if (!_hasReported || !string.Equals(current, _lastReported, StringComparison.OrdinalIgnoreCase))
+                ForegroundAppInfo current = GetForegroundAppInfo();
+                if (!_hasReported || !EqualsIgnoreCase(current, _lastReported))
                 {
                     _hasReported = true;
                     _lastReported = current;
@@ -78,23 +86,25 @@ namespace SystemTrayApp
             };
             // Skip our own windows (tray menu, dialogs): opening the menu shouldn't count as
             // leaving the game.
-            _hook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, IntPtr.Zero, _callback,
+            _foregroundHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, IntPtr.Zero, _callback,
                 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
-            if (_hook == IntPtr.Zero)
+            _moveSizeHook = SetWinEventHook(EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND, IntPtr.Zero, _callback,
+                0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+            if (_foregroundHook == IntPtr.Zero)
             {
                 Debug.WriteLine("SetWinEventHook failed; foreground app detection is unavailable.");
             }
         }
 
-        /// <summary>The last reported foreground exe name, re-read now if nothing was reported yet.</summary>
-        public string? Current => _hasReported ? _lastReported : GetForegroundExeName();
+        /// <summary>The last reported foreground app &amp; monitor, re-read now if nothing was reported yet.</summary>
+        public ForegroundAppInfo Current => _hasReported ? _lastReported : GetForegroundAppInfo();
 
         /// <summary>Re-evaluates now (e.g. after the app list changed), without waiting for a switch.</summary>
         public void ReportNow()
         {
             _debounceTimer.Stop();
             _hasReported = true;
-            _lastReported = GetForegroundExeName();
+            _lastReported = GetForegroundAppInfo();
             ForegroundAppChanged?.Invoke(_lastReported);
         }
 
@@ -137,24 +147,34 @@ namespace SystemTrayApp
             }
         }
 
-        private static string? GetForegroundExeName()
+        private static bool EqualsIgnoreCase(ForegroundAppInfo a, ForegroundAppInfo b) =>
+            string.Equals(a.ExeName, b.ExeName, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(a.AdapterName, b.AdapterName, StringComparison.OrdinalIgnoreCase);
+
+        private static ForegroundAppInfo GetForegroundAppInfo()
         {
             IntPtr window = GetForegroundWindow();
             if (window == IntPtr.Zero)
             {
-                return null;
+                return default;
             }
             GetWindowThreadProcessId(window, out uint processId);
-            return GetExeNameForProcess(processId);
+            return new ForegroundAppInfo(
+                GetExeNameForProcess(processId),
+                DisplayState.GetAdapterNameForWindow(window));
         }
 
         public void Dispose()
         {
             _debounceTimer.Stop();
             _debounceTimer.Dispose();
-            if (_hook != IntPtr.Zero)
+            if (_foregroundHook != IntPtr.Zero)
             {
-                UnhookWinEvent(_hook);
+                UnhookWinEvent(_foregroundHook);
+            }
+            if (_moveSizeHook != IntPtr.Zero)
+            {
+                UnhookWinEvent(_moveSizeHook);
             }
         }
     }

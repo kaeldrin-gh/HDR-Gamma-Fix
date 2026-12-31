@@ -15,7 +15,7 @@ namespace SystemTrayApp
         static void Main()
         {
             // Ensure only a single instance runs at a time. Two instances would
-            // fight over the gamma state and spawn duplicate dispwin.exe processes.
+            // fight over the gamma state.
             bool createdNew;
             _singleInstanceMutex = new Mutex(true, @"Local\HDRGammaFix", out createdNew);
             if (!createdNew)

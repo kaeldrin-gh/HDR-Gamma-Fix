@@ -54,9 +54,17 @@ namespace SystemTrayApp
             return list.ToArray();
         }
 
-        /// <summary>Formats a hotkey as a readable string, e.g. "Alt+F1".</summary>
+        /// <summary>True if a hotkey binding is assigned (both modifier and key non-zero).</summary>
+        public static bool IsBound(uint modifiers, uint vk) => modifiers != 0 && vk != 0;
+
+        /// <summary>Formats a hotkey as a readable string, e.g. "Alt+F1", or "None" if unbound.</summary>
         public static string Format(uint modifiers, uint vk)
         {
+            if (!IsBound(modifiers, vk))
+            {
+                return "None";
+            }
+
             var parts = new List<string>();
             if ((modifiers & MOD_ALT) != 0) parts.Add("Alt");
             if ((modifiers & MOD_CONTROL) != 0) parts.Add("Ctrl");

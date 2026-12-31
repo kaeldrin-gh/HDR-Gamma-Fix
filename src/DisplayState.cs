@@ -6,23 +6,40 @@ using System.Runtime.InteropServices;
 namespace SystemTrayApp
 {
     /// <summary>
-    /// In-process queries of the live display state: whether HDR is on for each display, and which
-    /// gamma ramp is currently loaded. These are cheap enough to poll, unlike launching dispwin.exe.
-    /// Displays are keyed by their GDI adapter name without the "\\.\" prefix (e.g. "DISPLAY1"),
-    /// matching what dispwin reports.
+    /// In-process queries and updates of the live display state: connected monitors, HDR state,
+    /// SDR content brightness, and reading/writing the display's 256-entry gamma ramp.
+    /// Displays are keyed by their GDI adapter name without the "\\.\" prefix (e.g. "DISPLAY1").
     /// </summary>
     internal static class DisplayState
     {
-        private const int GammaRampLength = 256 * 3;
+        public const int GammaRampEntries = 256;
+        public const int GammaRampLength = GammaRampEntries * 3;
 
         [DllImport("gdi32.dll", CharSet = CharSet.Unicode)]
-        private static extern IntPtr CreateDC(string lpszDriver, string lpszDevice, string? lpszOutput, IntPtr lpInitData);
+        private static extern IntPtr CreateDC(string lpszDriver, string? lpszDevice, string? lpszOutput, IntPtr lpInitData);
 
         [DllImport("gdi32.dll")]
         private static extern bool DeleteDC(IntPtr hdc);
 
         [DllImport("gdi32.dll")]
         private static extern bool GetDeviceGammaRamp(IntPtr hdc, ushort[] lpRamp);
+
+        [DllImport("gdi32.dll")]
+        private static extern bool SetDeviceGammaRamp(IntPtr hdc, ushort[] lpRamp);
+
+        private static IntPtr CreateDisplayDC(string adapterName)
+        {
+            string deviceName = adapterName.StartsWith(@"\\.\", StringComparison.Ordinal)
+                ? adapterName
+                : @"\\.\" + adapterName;
+
+            IntPtr hdc = CreateDC("DISPLAY", deviceName, null, IntPtr.Zero);
+            if (hdc == IntPtr.Zero)
+            {
+                hdc = CreateDC(deviceName, null, null, IntPtr.Zero);
+            }
+            return hdc;
+        }
 
         /// <summary>
         /// Reads the gamma ramp currently loaded for a display (256 red, then green, then blue
@@ -35,7 +52,7 @@ namespace SystemTrayApp
                 return null;
             }
 
-            IntPtr hdc = CreateDC("DISPLAY", @"\\.\" + adapterName, null, IntPtr.Zero);
+            IntPtr hdc = CreateDisplayDC(adapterName);
             if (hdc == IntPtr.Zero)
             {
                 return null;
@@ -57,20 +74,71 @@ namespace SystemTrayApp
             }
         }
 
+        /// <summary>
+        /// Writes a 256-entry RGB gamma ramp (768 ushorts: 256 R, 256 G, 256 B) directly to the
+        /// specified display adapter via GDI SetDeviceGammaRamp.
+        /// </summary>
+        public static bool WriteGammaRamp(string adapterName, ushort[] ramp)
+        {
+            if (string.IsNullOrEmpty(adapterName) || ramp == null || ramp.Length != GammaRampLength)
+            {
+                return false;
+            }
+
+            IntPtr hdc = CreateDisplayDC(adapterName);
+            if (hdc == IntPtr.Zero)
+            {
+                Debug.WriteLine($"CreateDC failed for {adapterName}.");
+                return false;
+            }
+
+            try
+            {
+                return SetDeviceGammaRamp(hdc, ramp);
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Error writing gamma ramp for {adapterName}: {ex}");
+                return false;
+            }
+            finally
+            {
+                DeleteDC(hdc);
+            }
+        }
+
+        /// <summary>Builds the linear identity 256-entry gamma ramp (0..65535 per channel).</summary>
+        public static ushort[] CreateIdentityRamp()
+        {
+            var ramp = new ushort[GammaRampLength];
+            for (int i = 0; i < GammaRampEntries; i++)
+            {
+                ushort value = (ushort)(i * 257);
+                ramp[i] = value;
+                ramp[GammaRampEntries + i] = value;
+                ramp[GammaRampEntries * 2 + i] = value;
+            }
+            return ramp;
+        }
+
+        /// <summary>Resets a display's gamma ramp back to the linear default.</summary>
+        public static bool ResetGammaRamp(string adapterName) =>
+            WriteGammaRamp(adapterName, CreateIdentityRamp());
+
         public static bool RampsEqual(ushort[] a, ushort[] b) => a.AsSpan().SequenceEqual(b);
 
         /// <summary>
         /// True if the ramp is the default straight line. The gamma LUT is never that, so reading
-        /// it back after applying the LUT means reads don't reflect what dispwin loaded and can't
+        /// it back after applying the LUT means reads don't reflect what was loaded and can't
         /// be used to verify it.
         /// </summary>
         public static bool IsIdentityRamp(ushort[] ramp)
         {
             for (int channel = 0; channel < 3; channel++)
             {
-                for (int i = 0; i < 256; i++)
+                for (int i = 0; i < GammaRampEntries; i++)
                 {
-                    if (Math.Abs(ramp[channel * 256 + i] - i * 257) > 512)
+                    if (Math.Abs(ramp[channel * GammaRampEntries + i] - i * 257) > 512)
                     {
                         return false;
                     }
@@ -91,10 +159,136 @@ namespace SystemTrayApp
         private const int DISPLAYCONFIG_ADVANCED_COLOR_MODE_HDR = 2;
 
         [StructLayout(LayoutKind.Sequential)]
-        private struct LUID
+        public struct LUID
         {
             public uint LowPart;
             public int HighPart;
+        }
+
+        public readonly record struct DisplayTargetIdentity(LUID TargetAdapterId, uint SourceId);
+
+        /// <summary>
+        /// Maps each active GDI adapter name (e.g. "DISPLAY1") to its DisplayConfig target
+        /// adapter LUID and source ID, required by the Windows Color System display profile APIs.
+        /// </summary>
+        public static Dictionary<string, DisplayTargetIdentity> GetDisplayTargetsByAdapter()
+        {
+            var result = new Dictionary<string, DisplayTargetIdentity>(StringComparer.OrdinalIgnoreCase);
+
+            try
+            {
+                DISPLAYCONFIG_PATH_INFO[] paths;
+                uint pathCount;
+                int status;
+                do
+                {
+                    status = GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, out pathCount, out uint modeCount);
+                    if (status != ERROR_SUCCESS)
+                    {
+                        return result;
+                    }
+
+                    paths = new DISPLAYCONFIG_PATH_INFO[pathCount];
+                    var modes = new DISPLAYCONFIG_MODE_INFO[modeCount];
+                    status = QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, ref pathCount, paths, ref modeCount, modes, IntPtr.Zero);
+                }
+                while (status == ERROR_INSUFFICIENT_BUFFER);
+
+                if (status != ERROR_SUCCESS)
+                {
+                    return result;
+                }
+
+                for (int i = 0; i < pathCount; i++)
+                {
+                    var path = paths[i];
+                    var sourceName = new DISPLAYCONFIG_SOURCE_DEVICE_NAME();
+                    sourceName.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+                    sourceName.header.size = Marshal.SizeOf<DISPLAYCONFIG_SOURCE_DEVICE_NAME>();
+                    sourceName.header.adapterId = path.sourceInfo.adapterId;
+                    sourceName.header.id = path.sourceInfo.id;
+                    if (DisplayConfigGetDeviceInfo(ref sourceName) != ERROR_SUCCESS)
+                    {
+                        continue;
+                    }
+
+                    string adapterName = sourceName.viewGdiDeviceName.StartsWith(@"\\.\", StringComparison.Ordinal)
+                        ? sourceName.viewGdiDeviceName.Substring(4)
+                        : sourceName.viewGdiDeviceName;
+
+                    if (!result.ContainsKey(adapterName))
+                    {
+                        result[adapterName] = new DisplayTargetIdentity(path.targetInfo.adapterId, path.sourceInfo.id);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Error querying DisplayConfig targets: {ex}");
+            }
+
+            return result;
+        }
+
+        private const uint MONITOR_DEFAULTTONEAREST = 2;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RECT
+        {
+            public int Left, Top, Right, Bottom;
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct MONITORINFOEX
+        {
+            public int cbSize;
+            public RECT rcMonitor;
+            public RECT rcWork;
+            public uint dwFlags;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+            public string szDevice;
+        }
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFOEX lpmi);
+
+        /// <summary>
+        /// Returns the GDI adapter name (e.g. "DISPLAY1") of the monitor hosting the given window,
+        /// or null if it cannot be determined.
+        /// </summary>
+        public static string? GetAdapterNameForWindow(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero)
+            {
+                return null;
+            }
+
+            try
+            {
+                IntPtr hMonitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                if (hMonitor == IntPtr.Zero)
+                {
+                    return null;
+                }
+
+                var info = new MONITORINFOEX { cbSize = Marshal.SizeOf<MONITORINFOEX>() };
+                if (!GetMonitorInfo(hMonitor, ref info) || string.IsNullOrEmpty(info.szDevice))
+                {
+                    return null;
+                }
+
+                return info.szDevice.StartsWith(@"\\.\", StringComparison.Ordinal)
+                    ? info.szDevice.Substring(4)
+                    : info.szDevice;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Error resolving monitor for window: {ex}");
+                return null;
+            }
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -331,6 +525,161 @@ namespace SystemTrayApp
             }
             return LutMethod.Nvidia;
         }
+
+        private const int DISPLAY_DEVICE_ATTACHED_TO_DESKTOP = 0x00000001;
+        private const int DISPLAY_DEVICE_ACTIVE = 0x00000001;
+        private const int DISPLAY_DEVICE_PRIMARY_DEVICE = 0x00000004;
+        private const int DISPLAY_DEVICE_MIRRORING_DRIVER = 0x00000008;
+        private const int ENUM_CURRENT_SETTINGS = -1;
+
+        public readonly record struct AttachedDisplayInfo(
+            string AdapterName,
+            string HardwareId,
+            string MonitorDeviceKey,
+            int Width,
+            int Height,
+            int PositionX,
+            int PositionY,
+            bool IsPrimary);
+
+        /// <summary>
+        /// Enumerates all displays currently attached to the desktop via Win32 GDI, returning
+        /// their adapter name, stable hardware ID, native resolution, desktop position, and
+        /// primary status. Ordered with the primary display first, then left-to-right/top-to-bottom.
+        /// </summary>
+        public static List<AttachedDisplayInfo> EnumerateAttachedDisplays()
+        {
+            var displays = new List<AttachedDisplayInfo>();
+
+            try
+            {
+                for (uint i = 0; ; i++)
+                {
+                    var adapter = new DISPLAY_DEVICE { cb = Marshal.SizeOf<DISPLAY_DEVICE>() };
+                    if (!EnumDisplayDevices(null, i, ref adapter, 0))
+                    {
+                        break;
+                    }
+
+                    if ((adapter.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) == 0
+                        || (adapter.StateFlags & DISPLAY_DEVICE_MIRRORING_DRIVER) != 0)
+                    {
+                        continue;
+                    }
+
+                    string adapterName = adapter.DeviceName.StartsWith(@"\\.\", StringComparison.Ordinal)
+                        ? adapter.DeviceName.Substring(4)
+                        : adapter.DeviceName;
+                    bool isPrimary = (adapter.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) != 0;
+
+                    // Prefer an active monitor on this adapter; fall back to the first reported
+                    // entry if none carry DISPLAY_DEVICE_ACTIVE, or to the adapter name itself.
+                    string hardwareId = "";
+                    string monitorDeviceKey = "";
+                    for (uint m = 0; ; m++)
+                    {
+                        var monitor = new DISPLAY_DEVICE { cb = Marshal.SizeOf<DISPLAY_DEVICE>() };
+                        if (!EnumDisplayDevices(adapter.DeviceName, m, ref monitor, 0))
+                        {
+                            break;
+                        }
+
+                        bool isActive = (monitor.StateFlags & DISPLAY_DEVICE_ACTIVE) != 0;
+                        if (!string.IsNullOrEmpty(monitor.DeviceID) && (isActive || string.IsNullOrEmpty(hardwareId)))
+                        {
+                            hardwareId = monitor.DeviceID;
+                            monitorDeviceKey = monitor.DeviceKey ?? "";
+                            if (isActive)
+                            {
+                                break;
+                            }
+                        }
+                    }
+
+                    if (string.IsNullOrEmpty(hardwareId))
+                    {
+                        hardwareId = adapterName;
+                    }
+
+                    int width = 0, height = 0, posX = 0, posY = 0;
+                    var devMode = new DEVMODE { dmSize = (short)Marshal.SizeOf<DEVMODE>() };
+                    if (EnumDisplaySettings(adapter.DeviceName, ENUM_CURRENT_SETTINGS, ref devMode))
+                    {
+                        width = devMode.dmPelsWidth;
+                        height = devMode.dmPelsHeight;
+                        posX = devMode.dmPositionX;
+                        posY = devMode.dmPositionY;
+                    }
+
+                    displays.Add(new AttachedDisplayInfo(
+                        adapterName,
+                        hardwareId,
+                        monitorDeviceKey,
+                        width,
+                        height,
+                        posX,
+                        posY,
+                        isPrimary));
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Error enumerating attached displays: {ex}");
+            }
+
+            displays.Sort((a, b) =>
+            {
+                int primaryCmp = b.IsPrimary.CompareTo(a.IsPrimary);
+                if (primaryCmp != 0) return primaryCmp;
+                int xCmp = a.PositionX.CompareTo(b.PositionX);
+                if (xCmp != 0) return xCmp;
+                int yCmp = a.PositionY.CompareTo(b.PositionY);
+                if (yCmp != 0) return yCmp;
+                return StringComparer.OrdinalIgnoreCase.Compare(a.AdapterName, b.AdapterName);
+            });
+
+            return displays;
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct DEVMODE
+        {
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+            public string dmDeviceName;
+            public short dmSpecVersion;
+            public short dmDriverVersion;
+            public short dmSize;
+            public short dmDriverExtra;
+            public int dmFields;
+            public int dmPositionX;
+            public int dmPositionY;
+            public int dmDisplayOrientation;
+            public int dmDisplayFixedOutput;
+            public short dmColor;
+            public short dmDuplex;
+            public short dmYResolution;
+            public short dmTTOption;
+            public short dmCollate;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+            public string dmFormName;
+            public short dmLogPixels;
+            public int dmBitsPerPel;
+            public int dmPelsWidth;
+            public int dmPelsHeight;
+            public int dmDisplayFlags;
+            public int dmDisplayFrequency;
+            public int dmICMMethod;
+            public int dmICMIntent;
+            public int dmMediaType;
+            public int dmDitherType;
+            public int dmReserved1;
+            public int dmReserved2;
+            public int dmPanningWidth;
+            public int dmPanningHeight;
+        }
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern bool EnumDisplaySettings(string lpszDeviceName, int iModeNum, ref DEVMODE lpDevMode);
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         private struct DISPLAY_DEVICE

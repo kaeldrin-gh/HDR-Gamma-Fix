@@ -1,1 +1,0 @@
-".\dispwin.exe" -c

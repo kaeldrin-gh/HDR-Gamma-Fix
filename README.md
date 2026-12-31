@@ -14,13 +14,14 @@ HDR Gamma Fix loads a correction curve (a 1D LUT) into the GPU that maps SDR con
 
 ## Features
 
-- **One-click toggle:** left-click the tray icon, or use the global hotkeys (Alt+F1 / Alt+F2 by default, configurable)
+- **One-click toggle:** left-click the tray icon, or use configurable global hotkeys (Apply, Revert, and/or a single Toggle shortcut, or disable them)
 - **Curve matched to your brightness:** the curve is generated per monitor from Windows' SDR content brightness slider and follows it automatically when you move it
 - **Stays applied:** reapplies automatically when Windows resets the curve, e.g. after opening Display Settings, signing in, unlocking, or waking from sleep
 - **HDR-aware:** only affects displays with HDR on, and pauses by itself when you turn HDR off
-- **Pauses for HDR games:** list your HDR games and the fix steps aside while one is in front, then comes back when you switch away
+- **Optional MHC2 Color Profile mode:** apply the curve as a native Windows 11 MHC2 HDR color profile (preserving your Windows HDR Calibration limits) to avoid NVIDIA/Chromium MPO flicker
+- **Pauses for HDR games (per-monitor):** list your HDR games and the fix steps aside on the monitor running the game while keeping secondary monitors corrected, then comes back when you switch away
 - **Multi-monitor:** apply to all monitors or pick one; the choice follows the physical monitor even when Windows renumbers displays
-- **Lightweight:** checks run in-process, with no background polling of external tools
+- **Lightweight & self-contained:** monitor detection, LUT generation, and gamma ramp updates all run in-process via Windows APIs, with no external helper executables
 
 ## Requirements
 
@@ -34,7 +35,7 @@ HDR Gamma Fix loads a correction curve (a 1D LUT) into the GPU that maps SDR con
 3. Run `HDRGammaFix.exe`; the fix is applied straight away
 4. Optionally, enable **Run at Startup** from the tray menu
 
-The zip contains `HDRGammaFix.exe` and the `scripts` folder (`dispwin.exe` and `lut.cal`), which are required. `Resources` holds fallback icons, `HDRGammaFix.pdb` is only needed to diagnose crashes, and the `.bat` files in `scripts` are for reference only.
+`HDRGammaFix.exe` is self-contained and applies curves directly in-process. `scripts/lut.cal` is only needed if you switch to **Use lut.cal File**, `Resources` holds fallback icons, and `HDRGammaFix.pdb` is only needed to diagnose crashes.
 
 ## Usage
 
@@ -53,14 +54,15 @@ Hover over the icon for details, including which monitor is targeted. Left-click
 | Item | What it does |
 |------|--------------|
 | Apply sRGB to Gamma / Revert to Default | Turn the fix on or off (hotkeys shown next to them) |
-| Run at Startup | Start with Windows |
 | Apply to Monitor | All monitors, or one specific monitor |
-| Show Notifications | Brief notifications when the state changes |
+| Gamma Curve | Current SDR brightness per monitor (and base HDR profile in MHC2 mode), plus the curve settings below |
 | Only Apply When HDR Is On | Skip displays in SDR mode (on by default) |
-| Revert on Exit | Restore the default curve when you exit (off by default) |
-| Gamma Curve | Current SDR brightness per monitor, and the curve settings below |
 | Pause for Apps... | Apps (such as HDR games) that pause the fix while they're in front |
-| Configure Hotkeys... | Change the two global hotkeys |
+| Run at Startup | Start with Windows |
+| Remember State on Startup | Keep the last On/Off state across restarts instead of always turning on (off by default) |
+| Revert on Exit | Restore the default curve when you exit (off by default) |
+| Show Notifications | Brief notifications when the state changes |
+| Configure Hotkeys... | Change, unbind, or disable the global hotkeys (Apply, Revert, Toggle) |
 
 ### Gamma curve
 
@@ -70,14 +72,16 @@ Under **Gamma Curve** you can:
 
 - choose **Gamma 2.2** (default) or **Gamma 2.4** (darker; suits a dim room)
 - raise the **Black Floor** if dark detail is crushed to black
+- set **Per-Monitor Overrides** to customize Gamma or Black Floor individually per display (e.g. an OLED alongside an IPS)
 - override the **GPU Method** (NVIDIA or AMD), which is normally detected from your graphics card
+- choose **Apply Method → MHC2 Color Profile (HDR, no MPO flicker)** to apply the curve through Windows' native MHC2 HDR pipeline instead of the GDI gamma ramp (preserves your existing Windows HDR Calibration profile's min/max luminance and color matrix, and restores it automatically on revert)
 - choose **Use lut.cal File** to load `scripts/lut.cal` instead, e.g. a curve you made with the web generator
 
 The bundled `lut.cal` is the generator's output for 300 nits (slider 55), gamma 2.2 and the NVIDIA method. If you've edited `lut.cal`, the app keeps using it after upgrading.
 
 ### HDR games and videos
 
-Native HDR games and videos don't have the washed-out problem, but the correction curve applies to everything on screen: it leaves highlights above SDR white alone but darkens HDR shadows and mid-tones. Add your HDR games under **Pause for Apps...**, either picking them while they're running or browsing to their `.exe`. The fix then pauses (removing the curve) while one of them is in front, and comes back when you Alt+Tab out or quit. To keep the fix on in a listed game anyway, press the apply hotkey while you're in it; it stays on until you switch away. Switching the curve takes a moment, so a brief flicker when a listed game gains or loses focus is normal.
+Native HDR games and videos don't have the washed-out problem, but the correction curve applies to everything on screen: it leaves highlights above SDR white alone but darkens HDR shadows and mid-tones. Add your HDR games under **Pause for Apps...**, either picking them while they're running or browsing to their `.exe`. The fix then pauses only on the monitor hosting that app (leaving other monitors corrected) and comes back when you Alt+Tab out, move the window to another monitor, or quit. To keep the fix on in a listed game anyway, press the apply hotkey while you're in it; it stays on until you switch away.
 
 ## Troubleshooting
 
@@ -85,20 +89,21 @@ Native HDR games and videos don't have the washed-out problem, but the correctio
 - **No visible change:** make sure HDR is on for that monitor (the icon shows paused if it isn't) and that the right monitor is selected under **Apply to Monitor**.
 - **AMD graphics:** check that **Gamma Curve → GPU Method** is AMD. The AMD method follows the generator but has had less testing than NVIDIA.
 - **Colors look wrong with HDR off:** keep **Only Apply When HDR Is On** checked; the curve is designed for HDR mode.
-- **One app's window flickers while the fix is on (NVIDIA):** this mostly affects Chromium/Electron apps such as Chrome, Discord or Claude. It's caused by the loaded gamma curve itself, not by HDR Gamma Fix's activity: it happens with any curve loaded through `dispwin`, even with the app closed. The likely cause is the driver's multi-plane overlay (MPO) handling, where the window switches between rendering paths that apply the curve differently. In order of preference:
-  1. Update the NVIDIA driver.
-  2. Turn off hardware acceleration in the flickering app, if it has that setting.
-  3. Add the app under **Pause for Apps...**. It won't flicker while it's in front, but its SDR content looks washed out again there.
-  4. Disable MPO system-wide with NVIDIA's workaround: create the DWORD `OverlayTestMode` = `5` under `HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\Dwm` and reboot. Delete the value and reboot to undo. It may not take effect on the newest Windows 11 builds.
-- **Monitor missing from the menu:** open the menu again after connecting it (the list refreshes), and check that `scripts/dispwin.exe` is present.
+- **One app's window flickers while the fix is on (NVIDIA):** this mostly affects Chromium/Electron apps such as Chrome, Discord or Claude. It's caused by the GDI gamma ramp itself interacting with the driver's multi-plane overlay (MPO) handling. In order of preference:
+  1. Switch **Gamma Curve → Apply Method** to **MHC2 Color Profile (HDR, no MPO flicker)** (Windows 11 HDR).
+  2. Update the NVIDIA driver.
+  3. Turn off hardware acceleration in the flickering app, if it has that setting.
+  4. Add the app under **Pause for Apps...**. It won't flicker while it's in front, but its SDR content looks washed out again there.
+  5. Disable MPO system-wide with NVIDIA's workaround: create the DWORD `OverlayTestMode` = `5` under `HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\Dwm` and reboot. Delete the value and reboot to undo. It may not take effect on the newest Windows 11 builds.
+- **Monitor missing from the menu:** open the menu again after connecting it (the list refreshes automatically).
 - **Hotkey doesn't work:** another app may already use it; pick another under **Configure Hotkeys...**
 - **No notifications even though Show Notifications is on:** Windows can switch off notifications for an app's exe path, and replacing the exe in the same folder keeps that setting. First check **Settings → System → Notifications** for HDRGammaFix and switch it on. If it isn't listed, move the app to a new folder (e.g. `HDRGammaFix-v2`); Windows then treats it as a new app with notifications on. If **Run at Startup** was on, the app updates it to the new folder the first time you start it from there.
 
 ## Settings and uninstalling
 
-Settings are stored in the registry under `HKEY_CURRENT_USER\SOFTWARE\HDRGammaFix`. Generated curves are written to `%LOCALAPPDATA%\HDRGammaFix\luts`.
+Settings are stored in the registry under `HKEY_CURRENT_USER\SOFTWARE\HDRGammaFix`.
 
-To uninstall, turn off **Run at Startup**, choose **Revert to Default** and exit, then delete the app folder. Optionally delete the registry key and the `%LOCALAPPDATA%\HDRGammaFix` folder too.
+To uninstall, turn off **Run at Startup**, choose **Revert to Default** and exit, then delete the app folder. Optionally delete the registry key too.
 
 ## License
 
@@ -107,7 +112,3 @@ MIT License. See [LICENSE](LICENSE).
 ## Acknowledgements
 
 - [Dylan Raga](https://github.com/dylanraga) for the sRGB-to-gamma research, the method and the LUT generator this app builds on
-
-## Third-Party Notices
-
-- `scripts/dispwin.exe` is part of [Argyll CMS](https://github.com/argyllcms/argyllcms) v3.1.0 by Graeme W. Gill, licensed under the [GNU Affero General Public License v3](https://www.gnu.org/licenses/agpl-3.0.html). This project bundles it unmodified; you can get the corresponding source from the upstream repository. The full license text is in `AGPL-3.0.txt`, which is included in the release zip.
